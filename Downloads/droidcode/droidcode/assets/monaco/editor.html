@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>DroidCode Editor</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #1e1e1e;
+    }
+
+    #editor-container {
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      top: 0; left: 0;
+    }
+
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #1e1e1e; }
+    ::-webkit-scrollbar-thumb { background: #424242; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #686868; }
+
+    /* Breadcrumb bar */
+    #breadcrumb {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 22px;
+      background: #1e1e1e;
+      border-bottom: 1px solid #2d2d2d;
+      display: flex;
+      align-items: center;
+      padding: 0 12px;
+      font-family: 'JetBrains Mono', 'Segoe UI', monospace;
+      font-size: 11px;
+      color: #858585;
+      z-index: 10;
+      user-select: none;
+    }
+
+    #breadcrumb span { color: #cccccc; }
+    #breadcrumb .sep { margin: 0 4px; color: #555; }
+
+    #editor-wrapper {
+      position: absolute;
+      top: 22px; left: 0; right: 0; bottom: 0;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="breadcrumb">
+    <span id="bc-filename">untitled</span>
+  </div>
+
+  <div id="editor-wrapper">
+    <div id="editor-container"></div>
+  </div>
+
+  <!-- Monaco Editor via CDN (replace with local bundle in production) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.45.0/min/vs/loader.min.js"></script>
+
+  <script>
+    let editor = null;
+    let currentModel = null;
+    let currentLanguage = 'plaintext';
+    let isDirty = false;
+
+    // ─── Monaco Bootstrap ─────────────────────────────────────────
+    require.config({
+      paths: { vs: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.45.0/min/vs' }
+    });
+
+    require(['vs/editor/editor.main'], function () {
+      defineCustomTheme();
+
+      editor = monaco.editor.create(document.getElementById('editor-container'), {
+        value: '',
+        language: 'plaintext',
+        theme: 'droidcode-dark',
+        fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace",
+        fontSize: 14,
+        lineHeight: 22,
+        fontLigatures: true,
+        automaticLayout: true,
+        minimap: { enabled: true, scale: 1 },
+        scrollBeyondLastLine: false,
+        wordWrap: 'off',
+        cursorBlinking: 'smooth',
+        cursorSmoothCaretAnimation: 'on',
+        smoothScrolling: true,
+        renderLineHighlight: 'all',
+        renderWhitespace: 'selection',
+        bracketPairColorization: { enabled: true },
+        guides: {
+          bracketPairs: true,
+          indentation: true,
+        },
+        suggest: {
+          showKeywords: true,
+          showSnippets: true,
+          preview: true,
+        },
+        inlineSuggest: { enabled: true },
+        formatOnPaste: true,
+        padding: { top: 8, bottom: 8 },
+        scrollbar: {
+          vertical: 'visible',
+          horizontal: 'visible',
+          verticalScrollbarSize: 8,
+          horizontalScrollbarSize: 8,
+        },
+        overviewRulerBorder: false,
+        hideCursorInOverviewRuler: true,
+        glyphMargin: true,
+        folding: true,
+        lineNumbers: 'on',
+        lineDecorationsWidth: 5,
+        lineNumbersMinChars: 3,
+      });
+
+      // ─── Content change listener ───────────────────────────────
+      editor.onDidChangeModelContent(() => {
+        isDirty = true;
+        notifyFlutter('contentChanged', {
+          content: editor.getValue(),
+          isDirty: true,
+        });
+      });
+
+      // ─── Cursor position listener ──────────────────────────────
+      editor.onDidChangeCursorPosition((e) => {
+        notifyFlutter('cursorChanged', {
+          line: e.position.lineNumber,
+          column: e.position.column,
+        });
+      });
+
+      // ─── Key bindings ──────────────────────────────────────────
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+        notifyFlutter('saveFile', { content: editor.getValue() });
+        isDirty = false;
+      });
+
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP, () => {
+        notifyFlutter('commandPalette', {});
+      });
+
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Backquote, () => {
+        notifyFlutter('toggleTerminal', {});
+      });
+
+      // ─── Ready signal ──────────────────────────────────────────
+      notifyFlutter('editorReady', { status: 'ready' });
+    });
+
+    // ─── Custom VS Code–like Dark Theme ───────────────────────────
+    function defineCustomTheme() {
+      monaco.editor.defineTheme('droidcode-dark', {
+        base: 'vs-dark',
+        inherit: true,
+        rules: [
+          { token: 'comment',       foreground: '6A9955', fontStyle: 'italic' },
+          { token: 'keyword',       foreground: '569CD6', fontStyle: 'bold' },
+          { token: 'string',        foreground: 'CE9178' },
+          { token: 'number',        foreground: 'B5CEA8' },
+          { token: 'type',          foreground: '4EC9B0' },
+          { token: 'class',         foreground: '4EC9B0' },
+          { token: 'function',      foreground: 'DCDCAA' },
+          { token: 'variable',      foreground: '9CDCFE' },
+          { token: 'parameter',     foreground: '9CDCFE' },
+          { token: 'property',      foreground: '9CDCFE' },
+          { token: 'operator',      foreground: 'D4D4D4' },
+          { token: 'punctuation',   foreground: 'D4D4D4' },
+          { token: 'tag',           foreground: '569CD6' },
+          { token: 'attribute.name',foreground: '9CDCFE' },
+          { token: 'attribute.value',foreground: 'CE9178' },
+        ],
+        colors: {
+          'editor.background':              '#1E1E1E',
+          'editor.foreground':              '#D4D4D4',
+          'editor.lineHighlightBackground': '#2A2D2E',
+          'editor.selectionBackground':     '#264F78',
+          'editor.inactiveSelectionBackground': '#3A3D41',
+          'editorLineNumber.foreground':    '#858585',
+          'editorLineNumber.activeForeground': '#C6C6C6',
+          'editorCursor.foreground':        '#AEAFAD',
+          'editorWhitespace.foreground':    '#3B3B3B',
+          'editorIndentGuide.background':   '#404040',
+          'editorIndentGuide.activeBackground': '#707070',
+          'editor.findMatchBackground':     '#515C6A',
+          'editor.findMatchHighlightBackground': '#EA5C0055',
+          'editorBracketMatch.background':  '#0064001A',
+          'editorBracketMatch.border':      '#888888',
+          'scrollbar.shadow':               '#000000',
+          'scrollbarSlider.background':     '#79797966',
+          'scrollbarSlider.hoverBackground':'#646464B3',
+          'scrollbarSlider.activeBackground':'#BFBFBF66',
+          'minimap.background':             '#1E1E1E',
+        }
+      });
+    }
+
+    // ─── Flutter Bridge ────────────────────────────────────────────
+    function notifyFlutter(type, data) {
+      if (window.FlutterBridge) {
+        window.FlutterBridge.postMessage(JSON.stringify({ type, ...data }));
+      }
+    }
+
+    // ─── API exposed to Flutter ────────────────────────────────────
+    window.EditorAPI = {
+
+      // Set file content
+      openFile: function(filename, content, language) {
+        const lang = language || detectLanguage(filename);
+        const model = monaco.editor.createModel(content, lang);
+        if (currentModel) currentModel.dispose();
+        currentModel = model;
+        editor.setModel(model);
+        document.getElementById('bc-filename').textContent = filename;
+        isDirty = false;
+        currentLanguage = lang;
+        editor.focus();
+      },
+
+      // Get current content
+      getContent: function() {
+        return editor.getValue();
+      },
+
+      // Insert text at cursor
+      insertText: function(text) {
+        const selection = editor.getSelection();
+        editor.executeEdits('insert', [{
+          range: selection,
+          text: text,
+          forceMoveMarkers: true
+        }]);
+      },
+
+      // Format document
+      formatDocument: function() {
+        editor.getAction('editor.action.formatDocument').run();
+      },
+
+      // Set theme
+      setTheme: function(theme) {
+        monaco.editor.setTheme(theme);
+      },
+
+      // Set font size
+      setFontSize: function(size) {
+        editor.updateOptions({ fontSize: size });
+      },
+
+      // Toggle word wrap
+      toggleWordWrap: function() {
+        const current = editor.getOption(monaco.editor.EditorOption.wordWrap);
+        editor.updateOptions({ wordWrap: current === 'off' ? 'on' : 'off' });
+      },
+
+      // Set LSP completions
+      setCompletions: function(language, completions) {
+        monaco.languages.registerCompletionItemProvider(language, {
+          provideCompletionItems: () => ({
+            suggestions: completions.map(c => ({
+              label: c.label,
+              kind: monaco.languages.CompletionItemKind[c.kind] || 0,
+              insertText: c.insertText,
+              detail: c.detail,
+              documentation: c.documentation,
+            }))
+          })
+        });
+      },
+
+      // Go to line
+      goToLine: function(line, column) {
+        editor.revealLineInCenter(line);
+        editor.setPosition({ lineNumber: line, column: column || 1 });
+        editor.focus();
+      },
+
+      // Set decorations (errors, warnings)
+      setDiagnostics: function(markers) {
+        const model = editor.getModel();
+        if (!model) return;
+        monaco.editor.setModelMarkers(model, 'lsp', markers.map(m => ({
+          startLineNumber: m.startLine,
+          startColumn: m.startColumn,
+          endLineNumber: m.endLine,
+          endColumn: m.endColumn,
+          message: m.message,
+          severity: m.severity === 'error'
+            ? monaco.MarkerSeverity.Error
+            : monaco.MarkerSeverity.Warning,
+        })));
+      },
+
+      // Focus editor
+      focus: function() { editor.focus(); },
+
+      // Undo / Redo
+      undo: function() { editor.trigger('', 'undo', {}); },
+      redo: function() { editor.trigger('', 'redo', {}); },
+
+      // Search
+      openFind: function() {
+        editor.getAction('actions.find').run();
+      },
+    };
+
+    // ─── Language Detection ────────────────────────────────────────
+    function detectLanguage(filename) {
+      const ext = filename.split('.').pop().toLowerCase();
+      const map = {
+        'js': 'javascript', 'jsx': 'javascript',
+        'ts': 'typescript', 'tsx': 'typescript',
+        'py': 'python', 'dart': 'dart',
+        'java': 'java', 'kt': 'kotlin',
+        'cpp': 'cpp', 'c': 'c', 'h': 'cpp',
+        'cs': 'csharp', 'go': 'go',
+        'rs': 'rust', 'rb': 'ruby',
+        'php': 'php', 'swift': 'swift',
+        'html': 'html', 'htm': 'html',
+        'css': 'css', 'scss': 'scss', 'less': 'less',
+        'json': 'json', 'yaml': 'yaml', 'yml': 'yaml',
+        'xml': 'xml', 'md': 'markdown',
+        'sh': 'shell', 'bash': 'shell',
+        'sql': 'sql', 'r': 'r',
+        'lua': 'lua', 'toml': 'ini',
+      };
+      return map[ext] || 'plaintext';
+    }
+  </script>
+</body>
+</html>

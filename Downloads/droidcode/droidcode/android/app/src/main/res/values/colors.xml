@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_color">#FF1E1E1E</color>
+    <color name="status_bar_color">#FF1E1E1E</color>
+    <color name="nav_bar_color">#FF1E1E1E</color>
+    <color name="accent_color">#FF007ACC</color>
+</resources>
